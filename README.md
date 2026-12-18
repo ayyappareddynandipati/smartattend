@@ -2,7 +2,7 @@
 
 Marks a whole classroom's attendance from one webcam frame by recognising multiple faces at once, with dashboards for Admin, Faculty and Students.
 
-[![CI](https://github.com/ayyappareddynandipati/SmartAttend/actions/workflows/ci.yml/badge.svg)](https://github.com/ayyappareddynandipati/SmartAttend/actions/workflows/ci.yml)
+[![CI](https://github.com/ayyappareddynandipati/smartattend/actions/workflows/ci.yml/badge.svg)](https://github.com/ayyappareddynandipati/smartattend/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
@@ -12,7 +12,9 @@ Marks a whole classroom's attendance from one webcam frame by recognising multip
 ![OpenCV](https://img.shields.io/badge/OpenCV-YuNet%20%2B%20SFace-5C3EE8?logo=opencv&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)
 
-**Live demo:** TODO: add the Vercel URL after deployment (see [Deployment](#deployment))
+**Live demo:** [smartattend-mu.vercel.app](https://smartattend-mu.vercel.app) · **API docs:** [smartattend-api-7563.onrender.com/docs](https://smartattend-api-7563.onrender.com/docs)
+
+> The backend runs on Render's free plan. If the site is slow to respond at first, the server is waking up; give it about a minute.
 
 <!-- TODO: record a 20–30 s GIF of a Faculty session recognising faces and save it as docs/demo.gif, then uncomment: -->
 <!-- ![SmartAttend demo](docs/demo.gif) -->
@@ -111,8 +113,8 @@ Interactive docs are at `/docs` when the backend is running.
 **Prerequisites:** Python 3.11, Node.js 20+, Git
 
 ```bash
-git clone https://github.com/ayyappareddynandipati/SmartAttend.git
-cd SmartAttend
+git clone https://github.com/ayyappareddynandipati/smartattend.git
+cd smartattend
 ```
 
 **1. Backend**
@@ -211,7 +213,7 @@ To set it up by hand instead: **New → Web Service**, Root Directory `backend`,
 ## Folder Structure
 
 ```
-SmartAttend/
+smartattend/
 ├── .github/workflows/ci.yml   # Lint, test and build on push / PR
 ├── backend/
 │   ├── app/
