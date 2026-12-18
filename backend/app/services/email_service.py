@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 def _send_email(to_email: str, student_name: str, subject: str, body: str):
     # Load SMTP config at runtime (after load_dotenv has been called)
     SMTP_SERVER = os.getenv("SMTP_SERVER", "")
-    SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_PORT = int(os.getenv("SMTP_PORT") or "587")
     SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
     SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
     

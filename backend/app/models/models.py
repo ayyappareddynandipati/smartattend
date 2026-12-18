@@ -8,7 +8,9 @@ from ..core.database import Base
 IST = timezone(timedelta(hours=5, minutes=30))
 
 def now_ist():
-    return datetime.now(IST)
+    # Stored as naive IST wall-clock time so SQLite and Postgres save the same value
+    # (Postgres would otherwise convert an aware time to UTC in a plain timestamp column).
+    return datetime.now(IST).replace(tzinfo=None)
 
 class User(Base):
     __tablename__ = "users"
