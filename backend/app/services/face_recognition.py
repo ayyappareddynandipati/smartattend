@@ -1,101 +1,112 @@
+"""Face detection and recognition with OpenCV's built-in DNN models.
+
+- Detection: YuNet (face_detection_yunet_2023mar.onnx, ~230 KB)
+- Recognition: SFace (face_recognition_sface_2021dec.onnx, ~39 MB, 128-d embeddings)
+
+Both run on CPU through cv2 alone, so no TensorFlow is needed and the backend
+fits in a 512 MB free hosting instance. Model files live in app/ml_models/.
+See docs/HOW_IT_WORKS.md for the full pipeline.
+"""
+
 import logging
 import os
+import threading
+from pathlib import Path
 
+import cv2
 import numpy as np
-from deepface import DeepFace
-from scipy.spatial.distance import cosine
 
 logger = logging.getLogger(__name__)
 
-# Suppress TensorFlow logging
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+MODELS_DIR = Path(__file__).resolve().parents[1] / "ml_models"
+DETECTOR_MODEL = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
+RECOGNIZER_MODEL = MODELS_DIR / "face_recognition_sface_2021dec.onnx"
+
+# YuNet keeps detections scoring above this value.
+DETECTION_SCORE_THRESHOLD = float(os.getenv("FACE_DETECTION_THRESHOLD") or "0.7")
+# Faces smaller than this many pixels (width or height) are too blurry to recognise reliably.
+MIN_FACE_SIZE = int(os.getenv("FACE_MIN_SIZE") or "24")
+# Large photos are scaled down to this longest side before detection to keep CPU time low.
+MAX_DETECTION_SIDE = int(os.getenv("FACE_MAX_DETECTION_SIDE") or "1600")
+
 
 class FaceRecognitionService:
-    _instance = None
+    def __init__(self):
+        self._detector = None
+        self._recognizer = None
+        # cv2 DNN networks are not thread-safe; FastAPI may call us from a thread pool.
+        self._lock = threading.Lock()
 
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(FaceRecognitionService, cls).__new__(cls)
-            cls._instance.initialize_models()
-        return cls._instance
-
-    def initialize_models(self):
-        logger.info("FaceRecognitionService: Using DeepFace.")
+    def _load(self):
+        if self._detector is None:
+            self._detector = cv2.FaceDetectorYN.create(
+                str(DETECTOR_MODEL), "", (320, 320), DETECTION_SCORE_THRESHOLD, 0.3, 5000
+            )
+            self._recognizer = cv2.FaceRecognizerSF.create(str(RECOGNIZER_MODEL), "")
+            logger.info("FaceRecognitionService: loaded YuNet + SFace models")
 
     def preprocess_image(self, image_np):
-        """
-        Detect face using DeepFace (wraps MTCNN/RetinaFace/etc)
-        Returns: list of {"face_img": raw_crop_or_aligned, "box": (x,y,w,h)}
-        """
-        if image_np is None:
-            return []
-            
-        try:
-            # Use 'opencv' for fast, CPU-friendly detection.
-            # enforce_detection=False so frames without clear faces don't crash.
-            faces = DeepFace.extract_faces(
-                img_path=image_np, 
-                detector_backend='opencv', 
-                enforce_detection=False, 
-                align=True
-            )
-        except Exception as e:
-            logger.warning("DeepFace extraction error: %s", e)
-            return []
-            
-        processed_faces = []
-        for face_obj in faces:
-            area = face_obj.get('facial_area', {})
-            x = area.get('x', 0)
-            y = area.get('y', 0)
-            w = area.get('w', 0)
-            h = area.get('h', 0)
-            face_img = face_obj.get('face')
-            confidence = face_obj.get('confidence', 0)
+        """Detect every face in a BGR image.
 
-            # Skip low-confidence or invalid detections
-            if confidence is not None and confidence < 0.5:
-                continue
-            if w < 20 or h < 20:
-                continue
-            if face_img is None:
-                continue
+        Returns a list of {"face_img": aligned 112x112 crop, "box": (x, y, w, h), "score": float}.
+        """
+        if image_np is None or image_np.size == 0:
+            return []
 
-            processed_faces.append({
-                "face_img": face_img,
-                "box": (x, y, w, h)
-            })
-            
-        return processed_faces
+        with self._lock:
+            self._load()
+
+            height, width = image_np.shape[:2]
+            scale = min(1.0, MAX_DETECTION_SIDE / max(height, width))
+            detect_img = image_np
+            if scale < 1.0:
+                detect_img = cv2.resize(image_np, (round(width * scale), round(height * scale)))
+
+            self._detector.setInputSize((detect_img.shape[1], detect_img.shape[0]))
+            _, detections = self._detector.detect(detect_img)
+            if detections is None:
+                return []
+
+            faces = []
+            for row in detections:
+                row = row.copy()
+                # Columns 0-13 are the box and 5 landmarks; map them back to full resolution.
+                row[:14] /= scale
+                x, y, w, h = (int(round(v)) for v in row[:4])
+                if w < MIN_FACE_SIZE or h < MIN_FACE_SIZE:
+                    continue
+                # alignCrop uses the eye/nose/mouth landmarks to rotate and crop the face to 112x112.
+                aligned = self._recognizer.alignCrop(image_np, row)
+                faces.append({"face_img": aligned, "box": (x, y, w, h), "score": float(row[14])})
+            return faces
 
     def generate_embedding(self, face_img):
-        # face_img is the cropped face from preprocess_image
+        """Turn an aligned face crop into a unit-length 128-d float32 vector."""
+        if face_img is None:
+            return None
         try:
-            # represent returns list of embedding objects.
-            # We enforce_detection=False because we are passing a cropped face.
-            # We disable alignment because likely already aligned or crop is small.
-            embeddings = DeepFace.represent(
-                img_path=face_img, 
-                model_name="Facenet", 
-                enforce_detection=False, 
-                detector_backend="skip",
-                align=False
-            )
-            if not embeddings:
-                return None
-            return embeddings[0]["embedding"]
-        except Exception as e:
+            with self._lock:
+                self._load()
+                feature = self._recognizer.feature(face_img)
+        except cv2.error as e:
             logger.warning("Embedding generation error: %s", e)
             return None
+        vector = np.asarray(feature, dtype=np.float32).flatten()
+        norm = np.linalg.norm(vector)
+        if norm == 0:
+            return None
+        return vector / norm
 
     def compute_similarity(self, embed1, embed2):
-        # DeepFace embeddings are lists usually, convert to numpy for cosine
+        """Cosine similarity between two embeddings (1.0 = identical)."""
         if embed1 is None or embed2 is None:
             return 0.0
-        e1 = np.array(embed1)
-        e2 = np.array(embed2)
-        if e1.size == 0 or e2.size == 0:
+        e1 = np.asarray(embed1, dtype=np.float32).flatten()
+        e2 = np.asarray(embed2, dtype=np.float32).flatten()
+        if e1.size == 0 or e1.shape != e2.shape:
             return 0.0
-        return 1 - cosine(e1, e2)
+        denom = np.linalg.norm(e1) * np.linalg.norm(e2)
+        return float(np.dot(e1, e2) / denom) if denom else 0.0
+
 
 face_service = FaceRecognitionService()

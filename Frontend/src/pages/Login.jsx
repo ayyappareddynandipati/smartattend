@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/axios';
 import {
     Box,
     Button,
@@ -29,12 +28,6 @@ const Login = () => {
     const [showPasswordChange, setShowPasswordChange] = useState(false);
     const [, setFirstLogin] = useState(false);
     const [forgotOpen, setForgotOpen] = useState(false);
-    const [forgotUsername, setForgotUsername] = useState('');
-    const [forgotPassword, setForgotPassword] = useState('');
-    const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
-    const [forgotLoading, setForgotLoading] = useState(false);
-    const [forgotError, setForgotError] = useState('');
-    const [forgotSuccess, setForgotSuccess] = useState('');
     const { login, logout } = useAuth();
     const navigate = useNavigate();
 
@@ -86,53 +79,11 @@ const Login = () => {
     };
 
     const openForgotPasswordDialog = () => {
-        setForgotUsername((username || '').trim());
-        setForgotPassword('');
-        setForgotConfirmPassword('');
-        setForgotError('');
-        setForgotSuccess('');
         setForgotOpen(true);
     };
 
     const closeForgotPasswordDialog = () => {
-        if (forgotLoading) return;
         setForgotOpen(false);
-    };
-
-    const handleForgotPasswordSubmit = async () => {
-        const normalizedUsername = (forgotUsername || '').trim();
-
-        if (!normalizedUsername) {
-            setForgotError('Username is required');
-            return;
-        }
-        if (forgotPassword.length < 6) {
-            setForgotError('Password must be at least 6 characters long');
-            return;
-        }
-        if (forgotPassword !== forgotConfirmPassword) {
-            setForgotError('Passwords do not match');
-            return;
-        }
-
-        setForgotLoading(true);
-        setForgotError('');
-        setForgotSuccess('');
-
-        try {
-            const response = await api.post('/auth/forgot-password', {
-                username: normalizedUsername,
-                new_password: forgotPassword,
-            });
-            setForgotSuccess(
-                response.data?.message || 'Password reset successfully. Please login with your new password.',
-            );
-            setPassword('');
-        } catch (err) {
-            setForgotError(err.response?.data?.detail || 'Failed to reset password');
-        } finally {
-            setForgotLoading(false);
-        }
     };
 
     return (
@@ -323,41 +274,14 @@ const Login = () => {
             <Dialog open={forgotOpen} onClose={closeForgotPasswordDialog} maxWidth="xs" fullWidth>
                 <DialogTitle>Forgot Password</DialogTitle>
                 <DialogContent>
-                    <Box sx={{ pt: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        {forgotError && <Alert severity="error">{forgotError}</Alert>}
-                        {forgotSuccess && <Alert severity="success">{forgotSuccess}</Alert>}
-
-                        <TextField
-                            label="Username"
-                            value={forgotUsername}
-                            onChange={(e) => setForgotUsername(e.target.value)}
-                            disabled={forgotLoading}
-                            fullWidth
-                        />
-                        <TextField
-                            label="New Password"
-                            type="password"
-                            value={forgotPassword}
-                            onChange={(e) => setForgotPassword(e.target.value)}
-                            disabled={forgotLoading}
-                            fullWidth
-                        />
-                        <TextField
-                            label="Confirm New Password"
-                            type="password"
-                            value={forgotConfirmPassword}
-                            onChange={(e) => setForgotConfirmPassword(e.target.value)}
-                            disabled={forgotLoading}
-                            fullWidth
-                        />
-                    </Box>
+                    <Alert severity="info" sx={{ mt: 1 }}>
+                        For security, passwords can only be reset by an administrator. Please contact your admin, who
+                        will give you a temporary password. You will be asked to change it when you next sign in.
+                    </Alert>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={closeForgotPasswordDialog} disabled={forgotLoading}>
-                        Cancel
-                    </Button>
-                    <Button variant="contained" onClick={handleForgotPasswordSubmit} disabled={forgotLoading}>
-                        {forgotLoading ? 'Resetting...' : 'Reset Password'}
+                    <Button variant="contained" onClick={closeForgotPasswordDialog}>
+                        OK
                     </Button>
                 </DialogActions>
             </Dialog>

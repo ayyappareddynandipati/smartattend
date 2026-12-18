@@ -25,29 +25,29 @@ Project Title: Attendance System Using Face Recognition with Multi-Face Detectio
 
 6. Non-Functional Requirements
    The system shall provide real-time processing with minimal latency during live attendance sessions.
-   Recognition accuracy shall meet or exceed the defined similarity threshold of 0.70.
+   Recognition shall only accept matches above the defined similarity thresholds (0.363, or 0.50 for small faces).
    The system shall be modular, maintainable, and extensible.
    User data and embeddings shall be stored securely.
    The application shall be compatible with modern web browsers.
    The system shall be designed for small to medium-scale institutional usage during the initial phase.
 
 7. System Architecture Overview
-   The architecture follows a client-server model. The frontend handles user interaction, webcam access, and visualization. The backend manages authentication, face detection, embedding generation, similarity matching, and database operations. AI/ML processing is handled server-side using Python-based libraries. SQLite is used as the primary datastore during development.
+   The architecture follows a client-server model. The frontend handles user interaction, webcam access, and visualization. The backend manages authentication, face detection, embedding generation, similarity matching, and database operations. AI/ML processing is handled server-side using OpenCV's DNN module. SQLite is used during local development and PostgreSQL (Neon) when hosted.
 
 8. Data Sources and Datasets
    The system does not rely on a pre-existing public dataset. A custom dataset is created dynamically during the enrollment phase. Each enrolled student contributes a set of face images captured via webcam or uploaded manually. These images are processed to generate and store facial embeddings, while raw images are not retained.
 
 9. AI/ML Models and Algorithms
-   Face detection is performed using MTCNN to locate multiple faces within images or video frames.
-   Face recognition is implemented using FaceNet (Inception-ResNet-v1) to generate 512-dimensional face embeddings.
-   Cosine similarity is used to compare live embeddings with stored embeddings.
-   A similarity threshold of 0.70 determines recognition success.
+   Face detection is performed using YuNet (OpenCV FaceDetectorYN) to locate multiple faces and five facial landmarks within images or video frames.
+   Faces are aligned using the landmarks and recognized using SFace (OpenCV FaceRecognizerSF), which generates 128-dimensional face embeddings.
+   Cosine similarity is used to compare live embeddings with stored embeddings, with each student matched to at most one face per frame.
+   A similarity threshold of 0.363 (OpenCV's recommended value for SFace) determines recognition success; faces narrower than 48 pixels require 0.50.
    Attendance status is derived based on similarity results.
 
 10. Third-Party Integrations
     The system integrates WebRTC for webcam access on the frontend.
     Canvas API is used for frame capture.
-    Backend processing relies on MTCNN, Keras-FaceNet, OpenCV, NumPy, and SciPy libraries.
+    Backend processing relies on OpenCV (YuNet and SFace ONNX models) and NumPy; no TensorFlow is required.
     No external cloud-based AI services are required.
 
 11. User Experience Flow
@@ -60,7 +60,7 @@ Project Title: Attendance System Using Face Recognition with Multi-Face Detectio
 12. Alerting and Notification Logic
     The system shall display real-time visual indicators for recognized and unrecognized faces.
     Success and failure messages shall be shown during enrollment and attendance marking.
-    No external notification services are included in the current scope.
+    Optional e-mail notifications (SMTP) inform students when they are marked present and when they are absent from a completed session.
 
 13. Analytics and Reporting
     The system shall provide attendance summaries per session.
@@ -74,8 +74,8 @@ Project Title: Attendance System Using Face Recognition with Multi-Face Detectio
     Access to attendance data shall be restricted based on user roles.
 
 15. Deployment Strategy
-    Initial deployment will be local or institution-hosted.
-    Web deployment is optional and may incur additional costs.
+    The system can run locally or be hosted on free tiers: frontend on Vercel, backend on Render, database on Neon PostgreSQL.
+    The lightweight models keep the backend within a 512 MB free hosting instance.
     The system shall be packaged to allow future migration to cloud infrastructure if required.
 
 16. Assumptions and Constraints
@@ -92,7 +92,7 @@ Project Title: Attendance System Using Face Recognition with Multi-Face Detectio
 
 18. Risks and Mitigation
     Poor lighting or occlusions may reduce accuracy; mitigation includes proper camera placement guidelines.
-    Scalability limitations of SQLite may arise; future migration to a robust database is planned.
+    Small or distant faces reduce accuracy; mitigation includes a stricter threshold for small faces and prompting faculty to move the camera closer.
     Privacy concerns are mitigated by storing embeddings instead of images.
 
 19. Future Enhancements

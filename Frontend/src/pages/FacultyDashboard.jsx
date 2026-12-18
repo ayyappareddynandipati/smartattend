@@ -290,7 +290,9 @@ const FacultyDashboard = () => {
                 const faceLabel =
                     face.status === 'Identified'
                         ? `${face.name || face.student?.name || 'Unknown'}${face.roll_number || face.student?.roll_number ? ` (${face.roll_number || face.student?.roll_number})` : ''}`
-                        : 'Unknown';
+                        : face.too_small
+                          ? 'Too far - move closer'
+                          : 'Unknown';
                 ctx.fillText(faceLabel, x + 5, y - 8);
             }
         });

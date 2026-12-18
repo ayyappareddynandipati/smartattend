@@ -47,7 +47,7 @@ const api = axios.create({
 api.interceptors.request.use(
     (config) => {
         const url = config?.url || '';
-        const isAuthRequest = url.includes('/auth/token') || url.includes('/auth/forgot-password');
+        const isAuthRequest = url.includes('/auth/token');
         if (isAuthRequest) {
             return config;
         }
