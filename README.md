@@ -9,7 +9,8 @@ Marks a whole classroom's attendance from one webcam frame by recognising multip
 ![MUI](https://img.shields.io/badge/MUI-7-007FFF?logo=mui&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-YuNet%20%2B%20SFace-5C3EE8?logo=opencv&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)
 
 **Live demo:** TODO: add the Vercel URL after deployment (see [Deployment](#deployment))
 
@@ -28,7 +29,8 @@ Marks a whole classroom's attendance from one webcam frame by recognising multip
 
 ## Features
 
-- **Multi-face recognition:** OpenCV face detection and FaceNet embeddings (DeepFace), matched by cosine similarity (match when similarity > 0.70).
+- **Multi-face recognition:** OpenCV's YuNet finds every face and SFace turns each one into a 128-number embedding. Faces are matched to students by cosine similarity, one student per face, in about 0.1–0.4 s per class photo on a CPU. See [How it works](docs/HOW_IT_WORKS.md).
+- **Safe matching:** faces under 48 px need a stricter score and show *"Too far - move closer"* instead of risking a wrong student being marked present.
 - **Face enrolment:** Admin enrols students by webcam capture or image upload; the largest face in each image is used.
 - **Role-based access:** JWT login; Admin, Faculty and Student dashboards behind role-protected routes; new users must change their password on first login.
 - **Attendance sessions:** a student detected several times in one session is logged once; completing a session returns present and absent lists.
@@ -40,9 +42,9 @@ Marks a whole classroom's attendance from one webcam frame by recognising multip
 | Layer | Technologies |
 |---|---|
 | Frontend | React 19, Vite 7, Material UI 7, React Router 7, Axios, react-webcam |
-| Backend | Python 3.11, FastAPI, Uvicorn, SQLAlchemy, SQLite |
+| Backend | Python 3.11, FastAPI, Uvicorn, SQLAlchemy, PostgreSQL (Neon) or SQLite locally |
 | Auth | JWT (python-jose), PBKDF2-SHA256 password hashing (passlib) |
-| Face recognition | DeepFace (FaceNet), OpenCV, SciPy cosine similarity |
+| Face recognition | OpenCV DNN: YuNet detector + SFace recognizer (ONNX, CPU only, no TensorFlow), NumPy |
 | Reports & e-mail | pandas, openpyxl, smtplib |
 | Quality | pytest, Vitest, React Testing Library, ruff, ESLint, Prettier, GitHub Actions |
 
@@ -59,11 +61,11 @@ flowchart LR
         Auth["/auth, /users"]
         Mgmt["/sections, /students"]
         Att["/attendance"]
-        Face["Face service: OpenCV detect → FaceNet embed → cosine similarity"]
+        Face["Face service: YuNet detect → SFace embed → cosine similarity"]
         Mail["E-mail service (SMTP)"]
     end
 
-    DB[("SQLite: users, sections, students, embeddings, attendance_logs")]
+    DB[("Postgres / SQLite: users, sections, students, embeddings, attendance_logs")]
 
     UI -- "JWT via Axios" --> Auth
     UI --> Mgmt
@@ -83,7 +85,6 @@ Interactive docs are at `/docs` when the backend is running.
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
 | POST | `/auth/token` | Public | Log in (form data) and get a JWT |
-| POST | `/auth/forgot-password` | Public | Reset a password by username (see [Future Improvements](#future-improvements)) |
 | POST | `/users/` | Admin | Create a user |
 | GET | `/users/` | Admin | List users |
 | DELETE | `/users/{user_id}` | Admin | Delete a user (not yourself) |
@@ -99,11 +100,11 @@ Interactive docs are at `/docs` when the backend is running.
 | PUT | `/students/{student_id}` | Admin | Update a student |
 | DELETE | `/students/{student_id}` | Admin | Delete a student and their login |
 | POST | `/students/{student_id}/enroll` | Admin | Upload face images to enrol |
-| POST | `/attendance/recognize` | Logged in | Recognise faces in a frame and mark attendance |
-| GET | `/attendance/logs/{session_id}` | Logged in | Attendance log for a session |
-| GET | `/attendance/export/{session_id}?format=csv\|excel` | Logged in | Download a session report |
+| POST | `/attendance/recognize` | Faculty, Admin | Recognise faces in a frame and mark attendance |
+| GET | `/attendance/logs/{session_id}` | Faculty, Admin | Attendance log for a session |
+| GET | `/attendance/export/{session_id}?format=csv\|excel` | Faculty, Admin | Download a session report |
 | GET | `/attendance/my-logs` | Student | Own attendance history |
-| POST | `/attendance/session/{session_id}/complete` | Logged in | Complete a session and e-mail absentees |
+| POST | `/attendance/session/{session_id}/complete` | Faculty, Admin | Complete a session and e-mail absentees |
 
 ## Getting Started
 
@@ -114,7 +115,7 @@ git clone https://github.com/ayyappareddynandipati/SmartAttend.git
 cd SmartAttend
 ```
 
-**1. Backend** (the first install downloads TensorFlow and takes a few minutes)
+**1. Backend**
 
 ```bash
 cd backend
@@ -125,22 +126,20 @@ pip install -r requirements.txt
 cp .env.example .env                  # Windows: copy .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"   # paste the output as SECRET_KEY in .env
 
-python app/create_initial_data.py     # creates tables and the default admin
+python app/create_initial_data.py     # creates tables and the first admin
 uvicorn app.main:app --reload --port 8000
 ```
 
 `backend/.env.example`:
 
-```env
-SECRET_KEY=
-CORS_ORIGINS=
-SMTP_SERVER=
-SMTP_PORT=
-SMTP_USERNAME=
-SMTP_PASSWORD=
-```
-
-SMTP is optional. Without it, e-mails are written to the server log instead of being sent.
+| Variable | Needed? | What it does |
+|---|---|---|
+| `SECRET_KEY` | Yes | Signs login tokens |
+| `DATABASE_URL` | For hosting | Postgres URL (e.g. Neon). Empty = local SQLite file |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | For hosting | First admin account. Empty password = local default `admin123` |
+| `CORS_ORIGINS` | For hosting | Frontend URL(s), comma-separated |
+| `FACE_MATCH_THRESHOLD` | No | Match score needed (default 0.363). Raise it if you see wrong matches |
+| `SMTP_*` | No | E-mail settings. Without them, e-mails are written to the server log |
 
 **2. Frontend** (new terminal)
 
@@ -152,14 +151,25 @@ npm run dev
 
 Open http://localhost:5173 and log in with the local default admin `admin` / `admin123`, created by `create_initial_data.py`. You'll be asked to change the password on first login. To use a different backend URL, set `VITE_API_URL` (see `Frontend/.env.example`).
 
+## How It Works
+
+1. **Enrol:** the admin uploads 3–5 photos of a student. The largest face in each photo is turned into a 128-number *embedding* and saved. The photo itself isn't stored.
+2. **Detect:** during a session, each webcam frame goes to the backend, where **YuNet** finds every face and its 5 landmarks (eyes, nose, mouth corners).
+3. **Recognise:** each face is straightened using the landmarks, cropped to 112×112 and turned into an embedding by **SFace**.
+4. **Match:** each face is compared with every enrolled student in the section by cosine similarity, in one matrix operation. Pairs are accepted from the best score down, one student per face, above 0.363 (or 0.5 for faces under 48 px).
+5. **Log:** matched students are marked Present once per session. *Complete session* lists the absentees and can e-mail them.
+
+On the test photos the new pipeline found 61 faces (the old DeepFace version found 50), identified 74% of them correctly in a degraded copy (old: 42%) with **0 wrong matches**, and runs in 0.1–0.4 s per photo instead of 7–15 s. Full details and limits: **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)**.
+
 ## Testing
 
 ```bash
-# Backend: 26 pytest tests (auth, roles, users, sections, students, attendance export)
+# Backend: 44 pytest tests (auth, roles, users, sections, students, attendance, matching, real face models)
 cd backend
 pip install -r requirements-test.txt
 ruff check .
 pytest -q
+python scripts/evaluate_faces.py      # accuracy check on the photos in test/
 
 # Frontend: 12 Vitest + React Testing Library tests (Login, PrivateRoute, session storage)
 cd Frontend
@@ -167,28 +177,36 @@ npm run lint
 npm test
 ```
 
-Backend tests use an in-memory SQLite database and stub the face-recognition service, so they run in seconds without TensorFlow. CI runs all of this, plus Prettier and `npm run build`, on every push and pull request.
+Backend tests use an in-memory SQLite database. Most stub the face service, and `test_face_service.py` runs the real YuNet + SFace models on a photo from `test/`. CI runs all of this, plus Prettier and `npm run build`, on every push and pull request.
 
-## Deployment
+## Deployment (free)
 
-Free-tier plan: **frontend on Vercel**, **backend on Render**. This project uses SQLite, so MongoDB Atlas isn't needed.
+| Part | Host | Free tier notes |
+|---|---|---|
+| Frontend | **Vercel** | Static React build over HTTPS, which the webcam needs |
+| Backend | **Render** free web service | 512 MB RAM; this backend peaks at about 250 MB. Sleeps after 15 min idle, and the first request then takes about a minute |
+| Database | **Neon** free Postgres | 1 GB storage; data survives backend restarts |
 
-**Backend: Render (Web Service)**
-1. On [render.com](https://render.com), choose **New → Web Service** and connect this repo.
-2. Set **Root Directory** to `backend`, **Runtime** to Python 3, **Build Command** to `pip install -r requirements.txt && python app/create_initial_data.py`, and **Start Command** to `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-3. Under **Environment**, add `SECRET_KEY` (a random 64-character hex string), `CORS_ORIGINS` (your Vercel URL, e.g. `https://smartattend.vercel.app`), `PYTHON_VERSION=3.11.9`, and optionally the `SMTP_*` values.
-4. Deploy, then open `https://<your-service>.onrender.com/docs` to check it's running.
+**1. Database: Neon**
+1. Sign up at [neon.com](https://neon.com) and create a project (pick the region closest to your Render region).
+2. Copy the **connection string** (`postgresql://...neon.tech/neondb?sslmode=require`).
 
-> ⚠️ TensorFlow + DeepFace may need more memory than Render's free 512 MB instance provides. If the service crashes with out-of-memory, use a paid instance or run the backend locally for demos.
-> ⚠️ Render's free disk is temporary, so the SQLite database resets on every redeploy or restart. That's fine for a demo but not for real use.
+**2. Backend: Render**
+1. On [render.com](https://render.com), choose **New → Blueprint** and connect this repo. Render reads [`render.yaml`](render.yaml).
+2. When asked, paste `DATABASE_URL` (from Neon), choose an `ADMIN_PASSWORD`, and set `CORS_ORIGINS` to your Vercel URL (you can fill this in after step 3 and redeploy). `SECRET_KEY` is generated for you.
+3. Deploy, then open `https://<your-service>.onrender.com/docs` to check it's running.
 
-**Frontend: Vercel**
+To set it up by hand instead: **New → Web Service**, Root Directory `backend`, Build Command `pip install -r requirements.txt && python app/create_initial_data.py`, Start Command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, and the same environment variables plus `PYTHON_VERSION=3.11.9`.
+
+**3. Frontend: Vercel**
 1. On [vercel.com](https://vercel.com), choose **Add New → Project** and import this repo.
 2. Set **Root Directory** to `Frontend` (Vercel detects Vite), and add the environment variable `VITE_API_URL=https://<your-service>.onrender.com`.
 3. Deploy. `Frontend/vercel.json` already rewrites all routes to `index.html`, so refreshing `/admin` or `/faculty` works.
-4. Put the Vercel URL in this README's **Live demo** line and in the repo's **About → Website** field.
+4. Put the Vercel URL in this README's **Live demo** line, in the repo's **About → Website** field, and in Render's `CORS_ORIGINS`.
 
-<!-- TODO: after deploying, create a demo faculty account with demo-only credentials and list it here. Do not publish the admin login while /auth/forgot-password allows resets by username. -->
+> Before a demo, open the backend URL once so Render wakes it up.
+
+<!-- TODO: after deploying, create a demo faculty account with demo-only credentials and list it here. -->
 
 ## Folder Structure
 
@@ -200,10 +218,12 @@ SmartAttend/
 │   │   ├── api/               # auth, users, sections, students, attendance, deps
 │   │   ├── core/              # config (.env), database, security (JWT, hashing)
 │   │   ├── models/            # SQLAlchemy models
-│   │   ├── services/          # face_recognition.py, email_service.py
+│   │   ├── ml_models/         # YuNet + SFace ONNX models
+│   │   ├── services/          # face_recognition.py, embeddings.py, email_service.py
 │   │   ├── create_initial_data.py
 │   │   ├── init_db.py
 │   │   └── main.py            # FastAPI app, CORS, routers
+│   ├── scripts/               # evaluate_faces.py accuracy check
 │   ├── tests/                 # pytest suite
 │   ├── .env.example
 │   ├── requirements.txt
@@ -221,21 +241,23 @@ SmartAttend/
 │   ├── .env.example
 │   ├── vercel.json
 │   └── package.json
+├── docs/HOW_IT_WORKS.md       # Pipeline, matching rules, accuracy results
+├── render.yaml                # Render Blueprint for the backend
+├── test/                      # Sample group photos for the accuracy check
 ├── PRD                        # Product requirements document
 └── LICENSE
 ```
 
 ## Future Improvements
 
-- **Secure password reset:** `/auth/forgot-password` currently resets any account by username alone. Replace it with an e-mailed reset link or OTP.
-- **Restrict faculty endpoints:** attendance session and export routes accept any logged-in user; limit them to Faculty/Admin.
-- **Production database:** move from SQLite to PostgreSQL for persistent hosted data.
+- **Self-service password reset:** add an e-mailed OTP or reset link (for now, admins reset passwords).
+- **Faculty-section mapping:** let faculty run sessions only for the sections they teach.
 - **Liveness detection:** prevent attendance being marked from a photo of a student.
 - **Code-splitting:** the production bundle is over 500 kB; lazy-load the dashboards.
 
 ## Author
 
 **Ayyappa Reddy Nandipati**, Full Stack Developer · ServiceNow CSA & CAD
-[Portfolio](https://ayyappareddy.vercel.app) · [LinkedIn](https://www.linkedin.com/in/ayyappareddynandipati) · [ayyappareddynandipati@gmail.com](mailto:ayyappareddynandipati@gmail.com)
+[Portfolio](https://ayyappareddy.vercel.app) · [LinkedIn](https://www.linkedin.com/in/ayyappareddyn) · [ayyappareddynandipati@gmail.com](mailto:ayyappareddynandipati@gmail.com)
 
 Licensed under the [MIT License](LICENSE).
