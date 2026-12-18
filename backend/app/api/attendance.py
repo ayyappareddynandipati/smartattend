@@ -1,4 +1,3 @@
-import pickle
 from datetime import datetime, timedelta, timezone
 
 import cv2
@@ -10,6 +9,7 @@ from ..api import deps
 from ..core.database import get_db
 from ..models.models import AttendanceLog, Section, Student, User
 from ..services.email_service import send_attendance_email, send_attendance_marked_email
+from ..services.embeddings import MATCH_THRESHOLD, assign_matches, decode_embedding, threshold_for_face
 from ..services.face_recognition import face_service
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -23,122 +23,96 @@ async def recognize_faces(
     section_id: int = Form(...),
     session_id: str = Form(...),
     db: Session = Depends(get_db),
-    current_faculty: User = Depends(deps.get_current_user)
+    current_faculty: User = Depends(deps.get_current_staff)
 ):
-    # Read Image
     contents = await file.read()
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-    
-    # Detect Faces
+    if img is None:
+        raise HTTPException(status_code=400, detail="Could not read the uploaded image")
+
     faces = face_service.preprocess_image(img)
-    response_data = []
-    
-    # Get all embeddings for this section (Optimization)
+
     section = db.query(Section).filter(Section.id == section_id).first()
     section_name = section.name if section else f"Section {section_id}"
     faculty_name = current_faculty.username
 
-    students = db.query(Student).filter(Student.section_id == section_id).all()
-    known_embeddings = []
-    
-    for student in students:
+    # Load every current-model embedding for this section into one matrix.
+    students = {s.id: s for s in db.query(Student).filter(Student.section_id == section_id).all()}
+    known_vectors, known_owner_ids = [], []
+    for student in students.values():
         for embed in student.embeddings:
-            known_embeddings.append({
-                "vector": pickle.loads(embed.embedding_vector),
-                "student_id": student.id,
-                "name": student.name,
-                "roll_number": student.roll_number,
-                "email": student.email,
-            })
-            
-    for face in faces:
-        bbox = face['box']
-        face_img = face['face_img']
-        input_embed = face_service.generate_embedding(face_img)
+            vector = decode_embedding(embed.embedding_vector)
+            if vector is not None:
+                known_vectors.append(vector)
+                known_owner_ids.append(student.id)
+    known_matrix = np.vstack(known_vectors) if known_vectors else None
 
-        if input_embed is None:
+    face_vectors = [face_service.generate_embedding(face["face_img"]) for face in faces]
+    face_thresholds = [threshold_for_face(face["box"][2]) for face in faces]
+    matches = assign_matches(face_vectors, known_matrix, known_owner_ids, face_thresholds=face_thresholds)
+
+    response_data = []
+    for i, (face, (student_id, similarity)) in enumerate(zip(faces, matches, strict=True)):
+        if student_id is None:
             response_data.append({
-                "bbox": bbox,
+                "bbox": face["box"],
                 "status": "Unknown",
                 "student": None,
                 "name": "Unknown",
                 "roll_number": None,
-                "confidence": 0.0,
+                "confidence": similarity,
+                # Hint for the UI: tiny faces need the camera closer before they can be matched.
+                "too_small": face_thresholds[i] > MATCH_THRESHOLD,
             })
             continue
-        
-        best_match = None
-        max_sim = 0
-        
-        for known in known_embeddings:
-            if known["vector"] is None:
-                continue
-            sim = face_service.compute_similarity(input_embed, known['vector'])
-            if sim > max_sim:
-                max_sim = sim
-                best_match = known
-        
-        status = "Unknown"
-        student_info = None
-        display_name = "Unknown"
-        display_roll_number = None
-        
-        if best_match is not None and max_sim > 0.70:
-            status = "Identified"
-            student_info = {
-                "id": best_match['student_id'],
-                "name": best_match['name'],
-                "roll_number": best_match['roll_number'],
-            }
-            display_name = best_match['name']
-            display_roll_number = best_match['roll_number']
-            
-            # Log Attendance
-            # Check if already logged for this session to avoid duplicates
-            existing_log = db.query(AttendanceLog).filter(
-                AttendanceLog.session_id == session_id,
-                AttendanceLog.student_id == best_match['student_id']
-            ).first()
-            
-            if not existing_log:
-                log = AttendanceLog(
-                    student_id=best_match['student_id'],
-                    session_id=session_id,
-                    status="Present",
-                    confidence_score=max_sim
-                )
-                db.add(log)
-                db.commit()
-                db.refresh(log)
 
-                if best_match.get("email"):
-                    background_tasks.add_task(
-                        send_attendance_marked_email,
-                        best_match["email"],
-                        best_match["name"],
-                        session_id,
-                        log.timestamp,
-                        section_name,
-                        faculty_name,
-                    )
+        student = students[student_id]
+        # A student seen again in the same session is logged only once.
+        existing_log = db.query(AttendanceLog).filter(
+            AttendanceLog.session_id == session_id,
+            AttendanceLog.student_id == student_id,
+        ).first()
+
+        if not existing_log:
+            log = AttendanceLog(
+                student_id=student_id,
+                session_id=session_id,
+                status="Present",
+                confidence_score=similarity,
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(log)
+
+            if student.email:
+                background_tasks.add_task(
+                    send_attendance_marked_email,
+                    student.email,
+                    student.name,
+                    session_id,
+                    log.timestamp,
+                    section_name,
+                    faculty_name,
+                )
 
         response_data.append({
-            "bbox": bbox,
-            "status": status,
-            "student": student_info,
-            "name": display_name,
-            "roll_number": display_roll_number,
-            "confidence": float(max_sim)
+            "bbox": face["box"],
+            "status": "Identified",
+            "student": {"id": student.id, "name": student.name, "roll_number": student.roll_number},
+            "name": student.name,
+            "roll_number": student.roll_number,
+            "confidence": similarity,
+            "too_small": False,
         })
-        
+
     return {"faces": response_data}
 
 @router.get("/logs/{session_id}")
 def get_session_logs(
     session_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(deps.get_current_user)
+    current_user: User = Depends(deps.get_current_staff)
 ):
     logs = db.query(AttendanceLog).filter(AttendanceLog.session_id == session_id).all()
     # Join with Student
@@ -159,7 +133,7 @@ async def export_attendance(
     session_id: str,
     format: str = "csv",  # csv or excel
     db: Session = Depends(get_db),
-    current_user: User = Depends(deps.get_current_user)
+    current_user: User = Depends(deps.get_current_staff)
 ):
     """Export attendance report as CSV or Excel"""
     import io
@@ -234,7 +208,7 @@ def complete_attendance_session(
     session_id: str,
     section_id: int = Form(...),
     db: Session = Depends(get_db),
-    current_faculty: User = Depends(deps.get_current_user)
+    current_faculty: User = Depends(deps.get_current_staff)
 ):
     # Get all students for this section
     students = db.query(Student).filter(Student.section_id == section_id).all()

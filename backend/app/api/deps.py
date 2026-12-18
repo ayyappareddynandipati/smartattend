@@ -36,3 +36,9 @@ def get_current_active_student(current_user: User = Depends(get_current_user)):
     if current_user.role != "student":
         raise HTTPException(status_code=403, detail="Not enough permissions. Student access required.")
     return current_user
+
+def get_current_staff(current_user: User = Depends(get_current_user)):
+    """Faculty or Admin: the roles that run attendance sessions and read reports."""
+    if current_user.role not in ("faculty", "admin"):
+        raise HTTPException(status_code=403, detail="Not enough permissions. Faculty or admin access required.")
+    return current_user

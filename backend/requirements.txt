@@ -1,16 +1,14 @@
+# Runtime dependencies. Face recognition uses OpenCV's built-in YuNet + SFace models
+# (app/ml_models/*.onnx), so no TensorFlow is needed and the app fits in 512 MB RAM.
 fastapi
 uvicorn
 sqlalchemy
+psycopg[binary]
 python-multipart
 python-jose[cryptography]
 passlib[bcrypt]
-tensorflow
-mtcnn
-opencv-python-headless
+opencv-python-headless>=4.10
 numpy
-scipy
 pandas
 openpyxl
-deepface
-tf-keras
 python-dotenv

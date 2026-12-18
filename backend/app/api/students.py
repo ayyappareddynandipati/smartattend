@@ -1,4 +1,3 @@
-import pickle
 from typing import List
 
 import cv2
@@ -9,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..api import deps
 from ..core.database import get_db
 from ..models.models import Embedding, Section, Student, User
+from ..services.embeddings import encode_embedding, is_current_embedding
 from ..services.face_recognition import face_service  # Singleton instance
 
 router = APIRouter()
@@ -80,35 +80,30 @@ async def enroll_face(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
+    # Drop vectors made by an older face model; they can't be compared with new ones.
+    for embed in list(student.embeddings):
+        if not is_current_embedding(embed.embedding_vector):
+            db.delete(embed)
+
     count = 0
     for file in files:
         contents = await file.read()
         nparr = np.frombuffer(contents, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
-        # Detect and Process
+
         faces = face_service.preprocess_image(img)
         if not faces:
             continue
-            
-        # Assuming the largest face is the student
-        # Sort by area
+
+        # The largest face in an enrolment photo is taken to be the student.
         faces.sort(key=lambda x: x['box'][2] * x['box'][3], reverse=True)
-        primary_face = faces[0]['face_img']
-        
-        # Generate Embedding
-        embedding_vector = face_service.generate_embedding(primary_face)
+        embedding_vector = face_service.generate_embedding(faces[0]['face_img'])
         if embedding_vector is None:
             continue
 
-        # Store Embedding
-        # Store as binary pickle or bytes
-        embed_bytes = pickle.dumps(embedding_vector)
-        
-        embedding_obj = Embedding(student_id=student.id, embedding_vector=embed_bytes)
-        db.add(embedding_obj)
+        db.add(Embedding(student_id=student.id, embedding_vector=encode_embedding(embedding_vector)))
         count += 1
-    
+
     db.commit()
     return {"message": f"Successfully enrolled {count} face images"}
 
@@ -146,7 +141,8 @@ def list_students(
             "roll_number": s.roll_number,
             "email": s.email,
             "section_id": s.section_id,
-            "embeddings": [{"id": e.id} for e in s.embeddings]  # Include embeddings for status check
+            # Only embeddings from the current face model count as enrolled
+            "embeddings": [{"id": e.id} for e in s.embeddings if is_current_embedding(e.embedding_vector)]
         }
         for s in students
     ]
